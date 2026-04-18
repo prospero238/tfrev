@@ -38,7 +38,7 @@ class TestReviewClientInit:
     def test_initializes_with_api_key(self, config, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
         client = ReviewClient(config)
-        assert client._api_key == "sk-ant-test"
+        assert isinstance(client._client, anthropic.Anthropic)
 
 
 class TestReviewClientReview:
@@ -151,3 +151,62 @@ class TestReviewClientReview:
             result = client.review("system", "user")
 
         assert result.stop_reason == "unknown"
+
+
+class TestBedrockProvider:
+    @pytest.fixture
+    def bedrock_config(self):
+        return TfrevConfig(provider="bedrock", aws_region="us-east-1")
+
+    def test_bedrock_client_does_not_require_api_key(self, bedrock_config, monkeypatch):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with patch("tfrev.client.anthropic.AnthropicBedrock") as mock_cls:
+            ReviewClient(bedrock_config)
+            mock_cls.assert_called_once()
+            _, kwargs = mock_cls.call_args
+            assert kwargs["aws_region"] == "us-east-1"
+
+    def test_bedrock_client_passes_profile(self, monkeypatch):
+        config = TfrevConfig(provider="bedrock", aws_region="us-west-2", aws_profile="sandbox")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with patch("tfrev.client.anthropic.AnthropicBedrock") as mock_cls:
+            ReviewClient(config)
+            _, kwargs = mock_cls.call_args
+            assert kwargs["aws_region"] == "us-west-2"
+            assert kwargs["aws_profile"] == "sandbox"
+
+    def test_bedrock_region_from_env(self, monkeypatch):
+        config = TfrevConfig(provider="bedrock")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.setenv("AWS_REGION", "eu-west-1")
+        with patch("tfrev.client.anthropic.AnthropicBedrock") as mock_cls:
+            ReviewClient(config)
+            _, kwargs = mock_cls.call_args
+            assert kwargs["aws_region"] == "eu-west-1"
+
+    def test_bedrock_import_error_surfaces_helpfully(self, bedrock_config, monkeypatch):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with patch("tfrev.client.anthropic.AnthropicBedrock") as mock_cls:
+            mock_cls.side_effect = ImportError("No module named 'boto3'")
+            with pytest.raises(RuntimeError, match=r"tfrev\[bedrock\]"):
+                ReviewClient(bedrock_config)
+
+    def test_bedrock_auth_error_mentions_aws(self, bedrock_config, monkeypatch):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with patch("tfrev.client.anthropic.AnthropicBedrock") as mock_cls:
+            mock_cls.return_value.messages.create.side_effect = anthropic.AuthenticationError(
+                message="not authorized", response=MagicMock(), body={}
+            )
+            client = ReviewClient(bedrock_config)
+            with pytest.raises(RuntimeError, match="AWS"):
+                client.review("system", "user")
+
+    def test_bedrock_successful_call(self, bedrock_config, monkeypatch, mock_anthropic_response):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with patch("tfrev.client.anthropic.AnthropicBedrock") as mock_cls:
+            mock_cls.return_value.messages.create.return_value = mock_anthropic_response
+            client = ReviewClient(bedrock_config)
+            result = client.review("system", "user")
+
+        assert result.content == '{"verdict": "PASS"}'
+        assert result.input_tokens == 100

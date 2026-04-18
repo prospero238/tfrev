@@ -48,8 +48,8 @@ Terraform plans can be complex and easy to misread. A developer might change a t
                 │
                 ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                   Anthropic Claude API                        │
-│              (claude-sonnet-4-6 default)                    │
+│          Claude — via Anthropic API or AWS Bedrock            │
+│              (claude-sonnet-4-6 default)                      │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -157,10 +157,19 @@ The prompt builder also handles **context window management**:
 
 #### 3.2.2 Claude API Client (`tfrev/client.py`)
 
-Thin wrapper around the Anthropic Python SDK:
+Thin wrapper around the Anthropic Python SDK. The provider is selectable —
+`anthropic` (direct API, default) or `bedrock` (AWS Bedrock):
 
 ```python
+# provider: "anthropic"
 client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+
+# provider: "bedrock"  (requires `pip install 'tfrev[bedrock]'`)
+client = anthropic.AnthropicBedrock(
+    aws_region=config.aws_region,     # or $AWS_REGION
+    aws_profile=config.aws_profile,   # optional; boto3 credential chain handles the rest
+)
+
 response = client.messages.create(
     model=config.model,
     max_tokens=config.max_tokens,
@@ -169,9 +178,15 @@ response = client.messages.create(
 )
 ```
 
+Both providers use the same `messages.create()` API so retry/error handling is
+shared. Bedrock uses its own model IDs (e.g.
+`anthropic.claude-sonnet-4-5-20250929-v1:0`) and requires Bedrock model access
+to be enabled in the target region.
+
 **Error handling:**
 - Rate limit retries with exponential backoff (3 attempts)
-- API key validation on startup
+- Credential validation on startup (`ANTHROPIC_API_KEY` for Anthropic provider;
+  boto3 credential chain for Bedrock)
 - Token count estimation before sending (warn if approaching limits)
 - Timeout after 120 seconds
 
@@ -307,9 +322,13 @@ While Go is Terraform's native language, Python was chosen because:
 
 ### 7.1 API Key Management
 
-- API key is read exclusively from `ANTHROPIC_API_KEY` environment variable
-- Never logged, never written to disk, never included in output
-- In CI: stored as a pipeline secret/variable
+- For the Anthropic provider, the API key is read exclusively from
+  `ANTHROPIC_API_KEY`. Never logged, never written to disk, never included in
+  output. In CI: stored as a pipeline secret/variable.
+- For the Bedrock provider, no Anthropic API key is used. Authentication goes
+  through the standard boto3 credential chain (env vars, `~/.aws/credentials`,
+  SSO, IAM roles for EC2/ECS/Lambda, etc.) — tfrev never handles AWS secrets
+  directly. In CI, prefer short-lived credentials via OIDC federation.
 
 ### 7.2 Data Sensitivity
 

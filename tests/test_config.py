@@ -136,6 +136,40 @@ class TestLoadConfig:
         assert tags[0].required_tags == ["Environment", "Team"]
 
 
+class TestProviderConfig:
+    def test_default_provider_is_anthropic(self):
+        config = load_config(None)
+        assert config.provider == "anthropic"
+        assert config.aws_region is None
+        assert config.aws_profile is None
+
+    def test_provider_from_yaml(self, tmp_path):
+        config_file = tmp_path / ".tfrev.yaml"
+        config_file.write_text("provider: bedrock\naws_region: us-east-1\naws_profile: sandbox\n")
+        config = load_config(config_file)
+        assert config.provider == "bedrock"
+        assert config.aws_region == "us-east-1"
+        assert config.aws_profile == "sandbox"
+
+    def test_invalid_provider_rejected(self, tmp_path):
+        config_file = tmp_path / ".tfrev.yaml"
+        config_file.write_text("provider: openai\n")
+        with pytest.raises(ValueError, match="Invalid provider"):
+            load_config(config_file)
+
+    def test_env_var_overrides_yaml(self, tmp_path, monkeypatch):
+        config_file = tmp_path / ".tfrev.yaml"
+        config_file.write_text("provider: anthropic\n")
+        monkeypatch.setenv("TFREV_PROVIDER", "bedrock")
+        config = load_config(config_file)
+        assert config.provider == "bedrock"
+
+    def test_env_var_overrides_default_when_no_file(self, monkeypatch):
+        monkeypatch.setenv("TFREV_PROVIDER", "bedrock")
+        config = load_config(None)
+        assert config.provider == "bedrock"
+
+
 class TestFormatPoliciesForPrompt:
     def test_empty_policies(self):
         config = TfrevConfig()

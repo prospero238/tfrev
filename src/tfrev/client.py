@@ -1,4 +1,9 @@
-"""Anthropic Claude API client wrapper with retry logic."""
+"""Anthropic Claude API client wrapper with retry logic.
+
+Supports two providers:
+- "anthropic": direct Anthropic API (requires ANTHROPIC_API_KEY)
+- "bedrock":   AWS Bedrock (requires `pip install 'tfrev[bedrock]'` and AWS creds)
+"""
 
 from __future__ import annotations
 
@@ -28,18 +33,12 @@ class ReviewClient:
 
     def __init__(self, config: TfrevConfig):
         self.config = config
-        self._api_key = os.environ.get("ANTHROPIC_API_KEY")
-        if not self._api_key:
-            raise RuntimeError(
-                "ANTHROPIC_API_KEY environment variable is not set.\n"
-                "Get your API key from https://console.anthropic.com/\n"
-                "Then set it: export ANTHROPIC_API_KEY=<your-key>"
+        if config.provider == "bedrock":
+            self._client: anthropic.Anthropic | anthropic.AnthropicBedrock = _build_bedrock_client(
+                config
             )
-
-        self._client = anthropic.Anthropic(
-            api_key=self._api_key,
-            timeout=anthropic.Timeout(120.0, connect=10.0),
-        )
+        else:
+            self._client = _build_anthropic_client()
 
     def review(self, system_prompt: str, user_prompt: str) -> APIResponse:
         """Send a review request to Claude with retry logic."""
@@ -89,15 +88,10 @@ class ReviewClient:
                     raise RuntimeError("Claude API server error. Try again later.") from exc
 
             except anthropic.AuthenticationError as exc:
-                raise RuntimeError(
-                    "Invalid ANTHROPIC_API_KEY. Check your key at https://console.anthropic.com/"
-                ) from exc
+                raise RuntimeError(_auth_error_message(self.config.provider)) from exc
 
             except anthropic.PermissionDeniedError as exc:
-                raise RuntimeError(
-                    "API key lacks required permissions. "
-                    "Check your key's workspace and permissions at https://console.anthropic.com/"
-                ) from exc
+                raise RuntimeError(_permission_error_message(self.config.provider)) from exc
 
             except anthropic.APIError as e:
                 if attempt < max_retries - 1:
@@ -111,3 +105,69 @@ class ReviewClient:
 
         # Should not reach here, but satisfy type checker
         raise RuntimeError("Unexpected retry loop exit")
+
+
+def _build_anthropic_client() -> anthropic.Anthropic:
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "ANTHROPIC_API_KEY environment variable is not set.\n"
+            "Get your API key from https://console.anthropic.com/\n"
+            "Then set it: export ANTHROPIC_API_KEY=<your-key>\n"
+            "Or set provider=bedrock in .tfrev.yaml to use AWS Bedrock instead."
+        )
+    return anthropic.Anthropic(
+        api_key=api_key,
+        timeout=anthropic.Timeout(120.0, connect=10.0),
+    )
+
+
+def _build_bedrock_client(config: TfrevConfig) -> anthropic.AnthropicBedrock:
+    # AnthropicBedrock needs boto3, which only ships with the `bedrock` extra.
+    try:
+        bedrock_cls = anthropic.AnthropicBedrock
+    except AttributeError as exc:
+        raise RuntimeError(
+            "AWS Bedrock support is not available in this Anthropic SDK version. "
+            "Install it with: pip install 'tfrev[bedrock]'"
+        ) from exc
+
+    region = (
+        config.aws_region or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    )
+
+    try:
+        return bedrock_cls(
+            aws_region=region,
+            aws_profile=config.aws_profile,
+            timeout=anthropic.Timeout(120.0, connect=10.0),
+        )
+    except ImportError as exc:
+        # boto3 missing at import time inside the SDK's bedrock module.
+        raise RuntimeError(
+            "AWS Bedrock support requires boto3. Install it with: pip install 'tfrev[bedrock]'"
+        ) from exc
+
+
+def _auth_error_message(provider: str) -> str:
+    if provider == "bedrock":
+        return (
+            "AWS authentication failed. Check your AWS credentials "
+            "(AWS_PROFILE, AWS_ACCESS_KEY_ID/SECRET, or instance role) and that "
+            "the target region has Bedrock model access enabled for the "
+            "configured model."
+        )
+    return "Invalid ANTHROPIC_API_KEY. Check your key at https://console.anthropic.com/"
+
+
+def _permission_error_message(provider: str) -> str:
+    if provider == "bedrock":
+        return (
+            "Permission denied from Bedrock. Verify the IAM principal has "
+            "bedrock:InvokeModel on the configured model and that model access "
+            "is enabled in the Bedrock console for this region."
+        )
+    return (
+        "API key lacks required permissions. "
+        "Check your key's workspace and permissions at https://console.anthropic.com/"
+    )

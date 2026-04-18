@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+VALID_PROVIDERS = ("anthropic", "bedrock")
 
 
 @dataclass
@@ -22,6 +25,13 @@ class PolicyRule:
 @dataclass
 class TfrevConfig:
     """tfrev configuration."""
+
+    # Provider: "anthropic" (direct API) or "bedrock" (AWS Bedrock).
+    provider: str = "anthropic"
+
+    # AWS Bedrock settings (only used when provider="bedrock").
+    aws_region: str | None = None
+    aws_profile: str | None = None
 
     # Claude settings
     model: str = "claude-sonnet-4-6"
@@ -62,6 +72,15 @@ def _validate_severity(value: str, field_name: str) -> str:
     return value
 
 
+def _validate_provider(value: str) -> str:
+    """Validate that a provider value is recognized."""
+    value = value.lower()
+    if value not in VALID_PROVIDERS:
+        valid = ", ".join(VALID_PROVIDERS)
+        raise ValueError(f"Invalid provider '{value}'. Must be one of: {valid}")
+    return value
+
+
 def load_config(config_path: str | Path | None = None) -> TfrevConfig:
     """Load configuration from .tfrev.yaml, falling back to defaults."""
     config = TfrevConfig()
@@ -74,16 +93,22 @@ def load_config(config_path: str | Path | None = None) -> TfrevConfig:
     else:
         found = _find_config_file()
         if found is None:
-            return config  # Use defaults
+            return _apply_env_overrides(config)
         path = found
 
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
 
     if not raw or not isinstance(raw, dict):
-        return config
+        return _apply_env_overrides(config)
 
     # Apply overrides
+    if "provider" in raw:
+        config.provider = _validate_provider(raw["provider"])
+    if "aws_region" in raw:
+        config.aws_region = raw["aws_region"]
+    if "aws_profile" in raw:
+        config.aws_profile = raw["aws_profile"]
     if "model" in raw:
         config.model = raw["model"]
     if "max_tokens" in raw:
@@ -116,6 +141,14 @@ def load_config(config_path: str | Path | None = None) -> TfrevConfig:
             )
         )
 
+    return _apply_env_overrides(config)
+
+
+def _apply_env_overrides(config: TfrevConfig) -> TfrevConfig:
+    """Apply env-var overrides. Env vars win over config file values."""
+    env_provider = os.environ.get("TFREV_PROVIDER")
+    if env_provider:
+        config.provider = _validate_provider(env_provider)
     return config
 
 

@@ -88,6 +88,24 @@ def main():
 )
 @click.option("--model", default=None, help="Override Claude model (e.g., claude-sonnet-4-6)")
 @click.option(
+    "--provider",
+    default=None,
+    type=click.Choice(["anthropic", "bedrock"]),
+    help="LLM provider: 'anthropic' (default, API key) or 'bedrock' (AWS Bedrock)",
+)
+@click.option(
+    "--aws-region",
+    "aws_region",
+    default=None,
+    help="AWS region for Bedrock (e.g. us-east-1). Ignored unless --provider=bedrock.",
+)
+@click.option(
+    "--aws-profile",
+    "aws_profile",
+    default=None,
+    help="AWS profile name for Bedrock. Ignored unless --provider=bedrock.",
+)
+@click.option(
     "--fail-on",
     default=None,
     type=click.Choice(["info", "low", "medium", "high", "critical"]),
@@ -118,6 +136,9 @@ def review(
     config_path,
     output_format,
     model,
+    provider,
+    aws_region,
+    aws_profile,
     fail_on,
     severity_threshold,
     max_tokens,
@@ -133,6 +154,12 @@ def review(
     # Apply CLI overrides
     if model:
         config.model = model
+    if provider:
+        config.provider = provider
+    if aws_region:
+        config.aws_region = aws_region
+    if aws_profile:
+        config.aws_profile = aws_profile
     if fail_on:
         config.fail_on = fail_on
     if severity_threshold:
@@ -207,7 +234,7 @@ def review(
             f"(+{diff.total_additions}/-{diff.total_deletions})",
             err=True,
         )
-        click.echo(f"Model: {config.model}", err=True)
+        click.echo(f"Model: {config.model} (provider: {config.provider})", err=True)
 
     # --- Discover context files ---
     context_files: dict[str, str] | None = None

@@ -98,6 +98,45 @@ sensitive_resources:
 
 See `.tfrev.yaml.example` for all options.
 
+## Using AWS Bedrock (instead of the Anthropic API)
+
+tfrev can call Claude via AWS Bedrock instead of the direct Anthropic API — useful
+if your org already centralizes LLM spend and auth through AWS.
+
+```bash
+# Install with the Bedrock extra (adds boto3)
+pip install 'tfrev[bedrock]'
+
+# Standard AWS auth — profile, env vars, or instance role all work
+export AWS_PROFILE=my-sandbox
+export AWS_REGION=us-east-1
+
+tfrev review --auto --provider bedrock \
+  --model anthropic.claude-sonnet-4-5-20250929-v1:0
+```
+
+Or set it in `.tfrev.yaml`:
+
+```yaml
+provider: bedrock
+aws_region: us-east-1
+# aws_profile: my-sandbox  # optional; boto3 credential chain works without this
+model: anthropic.claude-sonnet-4-5-20250929-v1:0
+```
+
+**Notes**
+
+- You must enable Anthropic model access in the Bedrock console (Model access →
+  Manage model access) for the region you use. Without this, Bedrock returns
+  `AccessDeniedException` even with valid AWS creds.
+- Bedrock uses its own model IDs — not the Anthropic names. Inference-profile
+  IDs like `us.anthropic.claude-sonnet-4-5-20250929-v1:0` are often the right
+  choice for cross-region throughput. Check the Bedrock console for IDs
+  available in your region.
+- `ANTHROPIC_API_KEY` is not required in this mode.
+- `TFREV_PROVIDER=bedrock` works as an env-var override if you don't want to
+  touch config or flags.
+
 ## Sample Output
 
 ```
